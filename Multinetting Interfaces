@@ -1,0 +1,60 @@
+# Hapus config lama kalau mau bersih. Skip kalau router udah jalan
+# /system reset-configuration no-defaults=yes skip-backup=yes
+
+# 1. BUAT BRIDGE DAN MASUKIN PORT
+/interface bridge
+add name=bridge-lan comment="Bridge untuk semua LAN"
+/interface bridge port
+add bridge=bridge-lan interface=ether2 comment="LAN-2"
+add bridge=bridge-lan interface=ether3 comment="LAN-3"
+add bridge=bridge-lan interface=ether4 comment="LAN-4"
+add bridge=bridge-lan interface=ether5 comment="LAN-5"
+
+# 2. SET IP ADDRESS TIAP SEGMEN DI BRIDGE
+/ip address
+add address=192.168.1.1/24 interface=bridge-lan comment="Segmen DHCP"
+add address=192.168.2.1/24 interface=bridge-lan comment="Segmen 2 Static"
+add address=192.168.4.1/24 interface=bridge-lan comment="Segmen 4 Static"
+add address=192.168.40.1/24 interface=bridge-lan comment="Segmen 40 Static"
+
+# 3. DHCP SERVER UNTUK 192.168.1.0/24 SAJA
+/ip pool
+add name=dhcp_pool1 ranges=192.168.1.10-192.168.1.249 comment="Exclude .250 printer"
+/ip dhcp-server
+add address-pool=dhcp_pool1 interface=bridge-lan name=dhcp1 disabled=no
+/ip dhcp-server network
+add address=192.168.1.0/24 gateway=192.168.1.1 dns-server=192.168.1.1,1.1.1.1
+# Static lease untuk printer biar nggak kerebut
+/ip dhcp-server lease
+add address=192.168.1.250 mac-address=00:00:00:00 server=dhcp1 comment="PRINTER - GANTI MAC ADDRESSNYA"
+
+# 4. BIKIN ADDRESS-LIST UNTUK SEMUA SUBNET LAN
+/ip firewall address-list
+add list=LAN address=192.168.1.0/24 comment="Segmen 1"
+add list=LAN address=192.168.2.0/24 comment="Segmen 2"
+add list=LAN address=192.168.4.0/24 comment="Segmen 4"
+add list=LAN address=192.168.40.0/24 comment="Segmen 40"
+
+# 5. FIREWALL: ISOLASI + AKSES PRINTER + INTERNET
+/ip firewall filter
+# Wajib paling atas
+add chain=forward action=accept connection-state=established,related comment="Allow established"
+# Bolehkan semua LAN ke internet
+add chain=forward action=accept src-address-list=LAN out-interface=ether1 comment="Allow LAN to WAN"
+# Bolehkan semua LAN akses printer 192.168.1.250
+add chain=forward action=accept dst-address=192.168.1.250 protocol=tcp dst-port=9100,515,631 comment="Allow LAN print to 192.168.1.250"
+add chain=forward action=accept dst-address=192.168.1.250 protocol=udp dst-port=161 comment="Allow SNMP printer"
+# Kunci: Drop trafik antar subnet LAN
+add chain=forward action=drop src-address-list=LAN dst-address-list=LAN comment="Isolasi antar segmen"
+
+# 6. FIREWALL INPUT: AKSES KE ROUTER
+/ip firewall filter
+# Bolehkan DNS ke router
+add chain=input action=accept src-address-list=LAN dst-port=53 protocol=udp comment="Allow DNS UDP"
+add chain=input action=accept src-address-list=LAN dst-port=53 protocol=tcp comment="Allow DNS TCP"
+# Drop akses lain ke router dari LAN. Hapus baris ini kalau masih mau Winbox dari LAN
+add chain=input action=drop src-address-list=LAN comment="Drop akses ke router"
+
+# 7. NAT UNTUK INTERNET. Skip kalau udah ada
+/ip firewall nat
+add chain=srcnat action=masquerade out-interface=ether1 comment="NAT ke Internet"
